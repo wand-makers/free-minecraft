@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>VoxelCraft+ — Enhanced Minecraft-like</title>
+<style>
+html,body{height:100%;margin:0;overflow:hidden;background:#111;color:#fff;font-family:Inter,system-ui,Segoe UI,Roboto,Arial}
+#ui{position:absolute;left:12px;top:12px;z-index:30;pointer-events:none;}
+#hotbar{display:flex;gap:6px;pointer-events:auto;}
+.slot{width:56px;height:56px;border-radius:8px;background:rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;font-weight:700;cursor:pointer;border:2px solid rgba(255,255,255,0.06);color:#fff;}
+.slot.sel{outline:3px solid gold;border-color:rgba(255,255,255,0.15);}
+#msg{margin-top:8px;background:rgba(0,0,0,0.5);padding:8px;border-radius:6px;pointer-events:none;font-size:13px;width:420px;}
+#controls{position:absolute;right:12px;top:12px;pointer-events:none;text-align:right;font-size:13px;}
+#hud{position:absolute;left:12px;bottom:12px;pointer-events:none;display:flex;gap:12px;align-items:flex-end;}
+#healthBar,#hungerBar{width:200px;height:18px;background:rgba(0,0,0,0.5);border-radius:6px;overflow:hidden;}
+#chat{position:absolute;left:50%;transform:translateX(-50%);bottom:70px;width:60%;max-width:900px;pointer-events:auto;z-index:50;display:none;}
+#chatbox{width:100%;background:rgba(0,0,0,0.7);padding:8px;border-radius:6px;font-family:monospace;color:#fff;max-height:240px;overflow:auto;}
+#chatinput{width:100%;padding:8px;margin-top:6px;box-sizing:border-box;border-radius:6px;border:0;}
+#craftUI{position:absolute;right:12px;bottom:12px;width:300px;background:rgba(0,0,0,0.75);padding:10px;border-radius:8px;display:none;z-index:40;pointer-events:auto;}
+button{padding:6px 8px;border-radius:6px;border:0;background:#30363a;color:#fff;cursor:pointer;}
+.small{font-size:12px;color:#cfe3ff;}
+#permUI{position:absolute;left:12px;top:120px;background:rgba(0,0,0,0.6);padding:10px;border-radius:8px;color:#fff;pointer-events:auto;display:none;z-index:45;}
+.autocomplete{position:absolute;background:#222;border:1px solid #555;border-radius:6px;max-height:150px;overflow-y:auto;font-family:monospace;font-size:13px;display:none;z-index:60;}
+.autocomplete div{padding:4px 6px;cursor:pointer;}
+.autocomplete div:hover{background:#555;}
+</style>
+</head>
+<body>
+<div id="ui">
+  <div id="hotbar"></div>
+  <div id="msg">Click canvas to lock pointer. Press <strong>C</strong> for chat, <strong>E</strong> for crafting.</div>
+</div>
+<div id="controls">
+  <div>W A S D — move • Space — jump • Click canvas to lock pointer</div>
+</div>
+<div id="hud">
+  <div id="healthBar"><div id="healthFill" style="height:100%;background:#e74c3c;width:100%"></div></div>
+  <div id="hungerBar"><div id="hungerFill" style="height:100%;background:#f1c40f;width:100%"></div></div>
+</div>
+
+<div id="chat">
+  <div id="chatbox"></div>
+  <input id="chatinput" placeholder="Press Enter to send chat or /command" autocomplete="off"/>
+  <div id="autocomplete" class="autocomplete"></div>
+</div>
+
+<div id="craftUI">
+  <div style="font-weight:700">Crafting</div>
+  <div class="small" style="margin-top:6px">Drag recipe to hotbar (click to craft)</div>
+  <div id="recipes" style="margin-top:8px"></div>
+  <div style="margin-top:8px"><button id="closeCraft">Close (E)</button></div>
+</div>
+
+<div id="permUI">
+  <div style="font-weight:700">Permissions</div>
+  <div id="permList"></div>
+</div>
+
+<div id="saveLoad" style="position:fixed;right:12px;top:12px;pointer-events:auto;">
+  <button id="saveBtn">Save</button>
+  <button id="loadBtn">Load</button>
+</div>
+
+<script type="module">
+import * as THREE from 'https://unpkg.com/three@0.158.0/build/three.module.js';
+import { PointerLockControls } from 'https://unpkg.com/three@0.158.0/examples/jsm/controls/PointerLockControls.js';
+
+const CHUNK_SIZE=16,CHUNK_HEIGHT=24,VIEW_DIST=2;
+const BLOCK_TYPES={0:{id:0,name:'Air',solid:false},1:{id:1,name:'Grass',solid:true,color:0x4caf50},2:{id:2,name:'Dirt',solid:true,color:0x8b5a2b},3:{id:3,name:'Stone',solid:true,color:0x8f8f8f},4:{id:4,name:'Sand',solid:true,color:0xf2de8a},5:{id:5,name:'Wood',solid:true,color:0x7b4b2b},6:{id:6,name:'Copper',solid:true,color:0xb36d2a}};
+
+function makeNoise(seed=1337){let i=seed;function rand(){i=(i*1664525+1013904223)|0;return((i>>>0)/4294967296);}function smoothNoise(x){const xi=Math.floor(x);const xf=x-xi;const a=randAt(xi);const b=randAt(xi+1);const f=(1-Math.cos(xf*Math.PI))*0.5;return a*(1-f)+b*f;}function randAt(n){const v=Math.sin(n*127.1+seed)*43758.5453;return v-Math.floor(v);}return{noise2(x,y){return smoothMix(smoothNoise(x*0.5+y*0.3),smoothNoise(y*0.7+x*0.2),0.5);}}}
+function smoothMix(a,b,t){return a*(1-t)+b*t;}
+const noise=makeNoise(4242);
+
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth,window.innerHeight);
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();scene.fog=new THREE.FogExp2(0x9ec8ff,0.004);
+const camera=new THREE.PerspectiveCamera(75,window.innerWidth/window.innerHeight,0.1,1000);
+const ambient=new THREE.HemisphereLight(0xa0cfff,0x606060,0.9);scene.add(ambient);
+const dir=new THREE.DirectionalLight(0xffffff,0.8);dir.position.set(-1,2,1);scene.add(dir);
+const controls=new PointerLockControls(camera,renderer.domElement);
+const raycaster=new THREE.Raycaster();
+
+const chunks=new Map();
+function chunkKey(cx,cz){return cx+','+cz;}
+function idx3(x,y,z){return(y*CHUNK_SIZE+z)*CHUNK_SIZE+x;}
+function createChunk(cx,cz){const arr=new Uint8Array(CHUNK_SIZE*CHUNK_HEIGHT*CHUNK_SIZE);for(let x=0;x<CHUNK_SIZE;x++){for(let z=0;z<CHUNK_SIZE;z++){const wx=cx*CHUNK_SIZE+x;const wz=cz*CHUNK_SIZE+z;const h=Math.floor((CHUNK_HEIGHT/2)+noise.noise2(wx*0.08,wz*0.08)*4+Math.sin(wx*0.2)*1.2);for(let y=0;y<CHUNK_HEIGHT;y++){let id=0;if(y>=h)id=0;else if(y===h-1)id=(noise.noise2(wx*0.12,wz*0.12)>0.6)?4:1;else if(y>h-4)id=2;else id=(Math.random()<0.02)?6:3;arr[idx3(x,y,z)]=id;}}}return arr;}
+
+const boxGeo=new THREE.BoxGeometry(1,1,1);
+const blockMeshes={};
+for(const tId in BLOCK_TYPES){if(tId==0)continue;const mat=new THREE.MeshStandardMaterial({color:BLOCK_TYPES[tId].color,flatShading:true});const inst=new THREE.InstancedMesh(boxGeo,mat,CHUNK_SIZE*CHUNK_SIZE*CHUNK_HEIGHT*8);inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);inst.count=0;inst.visible=true;scene.add(inst);blockMeshes[tId]={mesh:inst,next:0,posToId:new Map(),free:[]};}
+
+function setBlockAtWorld(wx,wy,wz,id){const cx=Math.floor(wx/CHUNK_SIZE),cz=Math.floor(wz/CHUNK_SIZE);const lx=((wx%CHUNK_SIZE)+CHUNK_SIZE)%CHUNK_SIZE;const lz=((wz%CHUNK_SIZE)+CHUNK_SIZE)%CHUNK_SIZE;const ck=chunkKey(cx,cz);if(!chunks.has(ck))return false;const chunk=chunks.get(ck);chunk[idx3(lx,wy,lz)]=id;updateChunkInstances(cx,cz);return true;}
+function getBlockAtWorld(wx,wy,wz){const cx=Math.floor(wx/CHUNK_SIZE),cz=Math.floor(wz/CHUNK_SIZE);const lx=((wx%CHUNK_SIZE)+CHUNK_SIZE)%CHUNK_SIZE;const lz=((wz%CHUNK_SIZE)+CHUNK_SIZE)%CHUNK_SIZE;const ck=chunkKey(cx,cz);if(!chunks.has(ck))return 0;const chunk=chunks.get(ck);if(wy<0||wy>=CHUNK_HEIGHT)return 0;return chunk[idx3(lx,wy,lz)];}
+
+const WORLD_CENTER_X=0,WORLD_CENTER_Z=0;
+
+function updateChunkInstances(cx,cz){for(const tId in blockMeshes){const bm=blockMeshes[tId];for(const key of Array.from(bm.posToId.keys())){if(key.startsWith(cx+','+cz+',')){const iid=bm.posToId.get(key);const last=bm.next-1;if(iid!==last){const mat=new THREE.Matrix4();bm.mesh.getMatrixAt(last,mat);bm.mesh.setMatrixAt(iid,mat);for(const [k,v]of bm.posToId.entries()){if(v===last){bm.posToId.set(k,iid);break;}}}bm.posToId.delete(key);bm.next=Math.max(0,bm.next-1);bm.mesh.count=bm.next;}}}
+const ck=chunkKey(cx,cz);if(!chunks.has(ck))return;const chunk=chunks.get(ck);for(let lx=0;lx<CHUNK_SIZE;lx++){for(let y=0;y<CHUNK_HEIGHT;y++){for(let lz=0;lz<CHUNK_SIZE;lz++){const id=chunk[idx3(lx,y,lz)];if(!id||id===0)continue;const bm=blockMeshes[id];if(!bm)continue;const wx=cx*CHUNK_SIZE+lx;const wz=cz*CHUNK_SIZE+lz;const key=`${cx},${cz},${lx},${y},${lz}`;if(!bm.posToId.has(key)){const iid=bm.next++;bm.posToId.set(key,iid);const mat=new THREE.Matrix4();mat.makeTranslation(wx-WORLD_CENTER_X+0.5,y-0.5,wz-WORLD_CENTER_Z+0.5);bm.mesh.setMatrixAt(iid,mat);bm.mesh.count=bm.next;bm.mesh.instanceMatrix.needsUpdate=true;}}}}}
+
+function loadChunksAround(px,pz){const pcx=Math.floor(px/CHUNK_SIZE),pcz=Math.floor(pz/CHUNK_SIZE);player.chunkX=pcx;player.chunkZ=pcz;for(let dx=-VIEW_DIST;dx<=VIEW_DIST;dx++){for(let dz=-VIEW_DIST;dz<=VIEW_DIST;dz++){const ck=chunkKey(pcx+dx,pcz+dz);if(!chunks.has(ck)){chunks.set(ck,createChunk(pcx+dx,pcz+dz));updateChunkInstances(pcx+dx,pcz+dz);}}}}
+
+let player={x:0,y:12.5,z:0,chunkX:0,chunkZ:0,health:20,hunger:20};
+loadChunksAround(player.x,player.z);
+
+const hotbarEl=document.getElementById('hotbar');const hotbarSlots=[];for(let i=0;i<9;i++){const s=document.createElement('div');s.classList.add('slot');s.textContent=i+1;hotbarEl.appendChild(s);hotbarSlots.push(s);}hotbarSlots[0].classList.add('sel');let selIdx=0;function selectHotbar(i){hotbarSlots[selIdx].classList.remove('sel');selIdx=i;hotbarSlots[selIdx].classList.add('sel');}window.addEventListener('keydown',e=>{if(e.key>='1'&&e.key<='9'){selectHotbar(parseInt(e.key)-1);}});
+
+document.addEventListener('keydown',e=>{if(e.code==='KeyC'){toggleChat();}if(e.code==='KeyE'){toggleCraftUI();}});
+
+let chatVisible=false;
+const chatEl=document.getElementById('chat');
+const chatbox=document.getElementById('chatbox');
+const chatinput=document.getElementById('chatinput');
+const autocompleteEl=document.getElementById('autocomplete');
+const COMMANDS=['/give','/tp','/kick','/ban','/unban','/admin add','/admin remove'];
+
+function toggleChat(){chatVisible=!chatVisible;chatEl.style.display=chatVisible?'block':'none';if(chatVisible){chatinput.focus();}else{chatinput.blur();autocompleteEl.style.display='none';}}
+
+chatinput.addEventListener('input',()=>{const val=chatinput.value.trim();if(!val.startsWith('/')){autocompleteEl.style.display='none';return;}const matches=COMMANDS.filter(c=>c.startsWith(val));if(matches.length>0){autocompleteEl.innerHTML='';matches.forEach(m=>{const d=document.createElement('div');d.textContent=m;d.addEventListener('click',()=>{chatinput.value=m;autocompleteEl.style.display='none';chatinput.focus();});autocompleteEl.appendChild(d);});const rect=chatinput.getBoundingClientRect();autocompleteEl.style.top=(rect.top-rect.height-6)+'px';autocompleteEl.style.left=rect.left+'px';autocompleteEl.style.width=rect.width+'px';autocompleteEl.style.display='block';}else{autocompleteEl.style.display='none';}});
+
+chatinput.addEventListener('keydown',e=>{if(e.key==='Enter'){handleChat(chatinput.value);chatinput.value='';autocompleteEl.style.display='none';toggleChat();}});
+
+const players={'Bob':{perm:'admin'},'Steve':{perm:'player'}};
+function handleChat(msg){if(msg.startsWith('/')){runCommand(msg);}else{addChatMsg('You: '+msg);}}
+function addChatMsg(msg){const p=document.createElement('div');p.textContent=msg;chatbox.appendChild(p);chatbox.scrollTop=chatbox.scrollHeight;}
+function runCommand(cmd){const parts=cmd.split(' ');const base=parts[0];if(base==='/give'){addChatMsg('Executed give command');}else if(base==='/tp'){addChatMsg('Executed tp command');}else if(base==='/kick'){addChatMsg('Executed kick command');}else if(base==='/ban'){addChatMsg('Executed ban command');}else if(base==='/unban'){addChatMsg('Executed unban command');}else if(base==='/admin'){if(parts[1]==='add'){if(parts[2]==='@p'&&parts[3]==='player'){players['NewPlayer']={perm:'player'};addChatMsg('Player added!');}else{addChatMsg('Admin command executed');}}else if(parts[1]==='remove'){addChatMsg('Admin remove executed');}}else{addChatMsg('Unknown command');}updatePermUI();}
+
+const permList=document.getElementById('permList');
+function updatePermUI(){permList.innerHTML='';for(const p in players){const div=document.createElement('div');div.textContent=p+' — '+players[p].perm;permList.appendChild(div);}}
+
+const craftUI=document.getElementById('craftUI');
+document.getElementById('closeCraft').addEventListener('click',()=>toggleCraftUI());
+let craftVisible=false;
+function toggleCraftUI(){craftVisible=!craftVisible;craftUI.style.display=craftVisible?'block':'none';}
+
+const keys={w:false,a:false,s:false,d:false,space:false};
+document.addEventListener('keydown',e=>{if(e.code==='KeyW')keys.w=true;if(e.code==='KeyA')keys.a=true;if(e.code==='KeyS')keys.s=true;if(e.code==='KeyD')keys.d=true;if(e.code==='Space')keys.space=true;});
+document.addEventListener('keyup',e=>{if(e.code==='KeyW')keys.w=false;if(e.code==='KeyA')keys.a=false;if(e.code==='KeyS')keys.s=false;if(e.code==='KeyD')keys.d=false;if(e.code==='Space')keys.space=false;});
+
+function animate(){requestAnimationFrame(animate);const speed=0.12;let dx=0,dz=0;if(keys.w)dz-=speed;if(keys.s)dz+=speed;if(keys.a)dx-=speed;if(keys.d)dx+=speed;controls.moveRight(dx);controls.moveForward(dz);renderer.render(scene,camera);}
+animate();
+
+renderer.domElement.addEventListener('click',()=>{controls.lock();});
+window.addEventListener('resize',()=>{camera.aspect=window.innerWidth/window.innerHeight;camera.updateProjectionMatrix();renderer.setSize(window.innerWidth,window.innerHeight);});
+updatePermUI();
+</script>
+</body>
+</html>
